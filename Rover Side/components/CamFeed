@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""
+Multi-Camera WebSocket Streaming System
+----------------------------------------
+This script streams video from multiple camera devices over WebSocket connections.
+
+Steps:
+1. Checks and clears ports 8767, 8768, 8769 if in use
+2. Opens camera devices (/dev/video0, /dev/video1, /dev/video2)
+3. Starts WebSocket servers on ports 8767, 8768, 8769
+4. Streams JPEG-encoded frames as base64 JSON messages
+5. Maintains ~30fps stream rate
+"""
+
+import cv2
+import asyncio
+import websockets
+import base64
+import json
+import time
+import subprocess
+import os
+import signal
+import sys
+
+# Configuration
+CAMERAS = [
+    ("/dev/video0", 8767),
+    ("/dev/video1", 8768),
+    ("/dev/video2", 8769),
+]
+
+
+def run_command(command, capture_output=True):
+    """Run a shell command and return output"""
+    try:
+        if capture_output:
+            result = subprocess.run(
+                command,
+                shell=True,
+                capture_output=True,
+                text=True,
+                timeout=10
+            )
+            return result.stdout, result.stderr, result.returncode
+        else:
+            subprocess.Popen(
+                command,
+                shell=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                preexec_fn=os.setsid
+            )
+            return None, None, 0
+    except subprocess.TimeoutExpired:
+        print(f"Command timed out: {command}")
+        return "", "Timeout", -1
+    except Exception as e:
+        print(f"Error running command: {e}")
+        return "", str(e), -1
+
+
+def get_process_on_port(port):
+    """Get the PID of process using a specific port"""
+    stdout, stderr, _ = run_command(f"lsof -ti:{port}")
+    if stdout.strip():
+        return stdout.strip().split('\n')
+    return []
+
+
+def kill_port(port):
+    """Kill process using a specific port"""
+    print(f"Checking if port {port} is in use...")
+    pids = get_process_on_port(port)
+    if pids:
+        for pid in pids:
+            try:
+                print(f"  Killing process {pid} on port {port}")
+                os.kill(int(pid), signal.SIGTERM)
+                time.sleep(0.5)
+                # Force kill if still running
+                try:
+                    os.kill(int(pid), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass  # Process already terminated
+            except Exception as e:
+                print(f"  Error killing process {pid}: {e}")
+        time.sleep(1)
+        print(f"  Port {port} cleared")
+    else:
+        print(f"  Port {port} is free")
+
+
+def is_camera_accessible(device):
+    """Check if a camera device is accessible"""
+    try:
+        cap = cv2.VideoCapture(device)
+        if cap.isOpened():
+            ret, _ = cap.read()
+            cap.release()
+            return ret
+        return False
+    except Exception as e:
+        print(f"  Error checking camera {device}: {e}")
+        return False
+
+
+def validate_cameras():
+    """Validate that all camera devices are accessible"""
+    print("\nValidating camera devices:")
+    all_accessible = True
+    for device, port in CAMERAS:
+        print(f"  Testing {device}...", end=" ")
+        if is_camera_accessible(device):
+            print("ACCESSIBLE")
+        else:
+            print("NOT ACCESSIBLE")
+            all_accessible = False
+    
+    if not all_accessible:
+        print("\nWARNING: Some cameras are not accessible")
+        response = input("Continue anyway? (y/n): ")
+        if response.lower() != 'y':
+            print("Exiting...")
+            sys.exit(1)
+    
+    return all_accessible
+
+
+async def stream(device, port):
+    """Stream video from a camera device over WebSocket"""
+    cap = cv2.VideoCapture(device)
+    if not cap.isOpened():
+        print(f"❌ Cannot open {device}")
+        return
+    
+    async def handler(ws):
+        """Handle WebSocket connections and send frames"""
+        print(f"Client connected on port {port}")
+        try:
+            while True:
+                ret, frame = cap.read()
+                if not ret:
+                    continue
+                _, buffer = cv2.imencode(".jpg", frame)
+                data = base64.b64encode(buffer).decode()
+                msg = {
+                    "image": data,
+                    "source_connected": True,
+                    "timestamp": time.time()
+                }
+                await ws.send(json.dumps(msg))
+                await asyncio.sleep(0.03)
+        except websockets.exceptions.ConnectionClosed:
+            print(f"Client disconnected from port {port}")
+        except Exception as e:
+            print(f"Error in handler for port {port}: {e}")
+    
+    try:
+        async with websockets.serve(handler, "0.0.0.0", port):
+            print(f"Streaming {device} on port {port}")
+            await asyncio.Future()
+    except Exception as e:
+        print(f"Error starting WebSocket server on port {port}: {e}")
+    finally:
+        cap.release()
+        print(f"Released camera {device}")
+
+
+async def start_streaming():
+    """Start all camera streams"""
+    print("\nStarting camera streams:")
+    for device, port in CAMERAS:
+        print(f"  {device} -> port {port}")
+    
+    try:
+        await asyncio.gather(
+            stream("/dev/video0", 8767),
+            stream("/dev/video1", 8768),
+            stream("/dev/video2", 8769),
+        )
+    except Exception as e:
+        print(f"\nError during streaming: {e}")
+
+
+def cleanup_ports():
+    """Clean up all ports used by the system"""
+    print("\nCleaning up ports...")
+    for device, port in CAMERAS:
+        kill_port(port)
+    print("Cleanup complete")
+
+
+async def main():
+    """Main function to orchestrate camera streaming"""
+    print("=" * 60)
+    print("Multi-Camera WebSocket Streaming System")
+    print("=" * 60)
+    
+    # Clear ports before starting
+    cleanup_ports()
+    
+    # Validate cameras
+    validate_cameras()
+    
+    # Start streaming
+    await start_streaming()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("\n\nShutting down...")
+        cleanup_ports()
+        print("\n" + "=" * 60)
+        print("Multi-Camera Streaming System Stopped")
+        print("=" * 60)
+        sys.exit(0)
+    except Exception as e:
+        print(f"\nFatal error: {e}")
+        cleanup_ports()
+        sys.exit(1)

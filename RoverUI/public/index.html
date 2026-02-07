@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RoverUI - Security Camera Control</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        const HOST = window.location.hostname;
+    </script>
+    <style>
+        .camera-feed { width: 100%; height: 100%; }
+        .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin: 0 4px; }
+        .status-online { background-color: #10b981; }
+        .status-offline { background-color: #ef4444; }
+        .status-connecting { background-color: #f97316; }
+    </style>
+</head>
+<body class="bg-black text-white">
+    <div id="root"></div>
+</body>
+</html>
