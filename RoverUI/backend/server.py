@@ -1,17 +1,6 @@
-import asyncio
-import json
 import logging
-import base64
-import websockets
-from websockets.server import WebSocketServerProtocol
-import cv2
-import numpy as np
-from datetime import datetime
-import threading
-from http.server import HTTPServer, SimpleHTTPRequestHandler
-import os
 
-from camera_config import CAMERA_CONFIGS, CameraConfig, HTTP_SERVER_PORT, JETSON_IP
+from camera_config import CAMERA_CONFIGS
 from frame_buffer import CameraFrameBuffer
 
 logging.basicConfig(
